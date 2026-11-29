@@ -10,6 +10,7 @@ const actions = [
   { href: "/cikis", label: "Stok Çıkış" },
   { href: "/transfer", label: "Transfer" },
   { href: "/sorgu", label: "Sorgula" },
+  { href: "/sayim", label: "Sayım" },
 ];
 
 const buttonClass =
