@@ -51,7 +51,7 @@ export async function getAllLocations(): Promise<Location[]> {
     .order("code");
   if (error) throw error;
 
-  return ((data ?? []) as Row[]).map((l) => {
+  return ((data ?? []) as unknown as Row[]).map((l) => {
     const w = one(l.warehouses);
     return {
       id: Number(l.id),
@@ -79,7 +79,7 @@ export async function getTransfers(limit = 30): Promise<Transfer[]> {
     .limit(limit);
   if (error) throw error;
 
-  return ((data ?? []) as Row[]).map((t) => {
+  return ((data ?? []) as unknown as Row[]).map((t) => {
     const p = one(t.products);
     const from = one(t.from_loc);
     const to = one(t.to_loc);

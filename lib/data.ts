@@ -63,7 +63,7 @@ export async function searchProducts(term: string): Promise<Product[]> {
   const { data, error } = await query;
   if (error) throw error;
 
-  return ((data ?? []) as Row[]).map((p) => ({
+  return ((data ?? []) as unknown as Row[]).map((p) => ({
     id: Number(p.id),
     code: String(p.code),
     name: String(p.name),
@@ -88,7 +88,7 @@ export async function getMyLocations(profile: Profile): Promise<Location[]> {
       .select("warehouse_id")
       .eq("user_id", profile.id);
     if (e1) throw e1;
-    const ids = ((rows ?? []) as Row[]).map((r) => Number(r.warehouse_id));
+    const ids = ((rows ?? []) as unknown as Row[]).map((r) => Number(r.warehouse_id));
     if (ids.length === 0) return [];
     query = query.in("warehouse_id", ids);
   }
@@ -96,7 +96,7 @@ export async function getMyLocations(profile: Profile): Promise<Location[]> {
   const { data, error } = await query;
   if (error) throw error;
 
-  return ((data ?? []) as Row[]).map((l) => {
+  return ((data ?? []) as unknown as Row[]).map((l) => {
     const w = one(l.warehouses);
     return {
       id: Number(l.id),
@@ -115,7 +115,7 @@ export async function getStockForProduct(productId: number): Promise<StockRow[]>
     .eq("product_id", productId);
   if (error) throw error;
 
-  return ((data ?? []) as Row[])
+  return ((data ?? []) as unknown as Row[])
     .map((s) => {
       const loc = s.locations as unknown;
       const l = one(loc) as ({ code?: string; warehouses?: unknown } | null);
@@ -143,7 +143,7 @@ export async function getRecentMovements(productId: number, limit = 10): Promise
     .limit(limit);
   if (error) throw error;
 
-  return ((data ?? []) as Row[]).map((m) => ({
+  return ((data ?? []) as unknown as Row[]).map((m) => ({
     id: Number(m.id),
     type: String(m.type),
     quantity: Number(m.quantity),

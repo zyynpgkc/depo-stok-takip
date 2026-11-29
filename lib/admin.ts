@@ -38,7 +38,7 @@ export async function getCriticalStock(): Promise<CriticalItem[]> {
     .select("id, code, name, unit, critical_level, total_quantity")
     .order("code");
   if (error) throw error;
-  return ((data ?? []) as Row[]).map((r) => ({
+  return ((data ?? []) as unknown as Row[]).map((r) => ({
     id: Number(r.id),
     code: str(r.code),
     name: str(r.name),
@@ -99,7 +99,7 @@ export async function getCounts(limit = 30): Promise<StockCount[]> {
     .limit(limit);
   if (error) throw error;
 
-  return ((data ?? []) as Row[]).map((c) => {
+  return ((data ?? []) as unknown as Row[]).map((c) => {
     const p = one(c.products);
     const counter = one(c.counter);
     const approver = one(c.approver);
@@ -134,7 +134,7 @@ export async function getUsers(): Promise<UserOption[]> {
     .select("id, full_name, role")
     .order("full_name");
   if (error) throw error;
-  return ((data ?? []) as Row[]).map((u) => ({
+  return ((data ?? []) as unknown as Row[]).map((u) => ({
     id: str(u.id),
     full_name: str(u.full_name),
     role: str(u.role),
@@ -173,7 +173,7 @@ export async function getMovements(filters: { userId?: string; type?: string }, 
   const { data, error } = await query;
   if (error) throw error;
 
-  return ((data ?? []) as Row[]).map((m) => {
+  return ((data ?? []) as unknown as Row[]).map((m) => {
     const p = one(m.products);
     const u = one(m.profiles);
     const from = one(m.from_loc);
