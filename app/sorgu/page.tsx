@@ -1,17 +1,15 @@
-import Link from "next/link";
-import type { Metadata } from "next";
+"use client";
 
-export const metadata: Metadata = {
-  title: "Sorgula",
-};
+import PageShell from "../../components/PageShell";
 
-export default function SorguPage() {
+export default function Page() {
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-8 px-4 py-8">
-      <h1 className="text-center text-3xl font-bold">Sorgula</h1>
-      <Link href="/" className="text-center text-lg font-medium underline">
-        Ana sayfaya dön
-      </Link>
-    </main>
+    <PageShell title="Sorgula">
+      {() => (
+        <p className="rounded-lg border bg-white p-4 text-center text-gray-600">
+          Bu ekran bir sonraki adımda yapılacak.
+        </p>
+      )}
+    </PageShell>
   );
 }

@@ -1,37 +1,41 @@
-import Link from "next/link";
+"use client";
 
-export default function Home() {
+// Ana sayfa: hızlı işlem seçimi. Sorumlu için ek olarak "Yönetim" butonu görünür.
+
+import Link from "next/link";
+import PageShell from "../components/PageShell";
+
+const actions = [
+  { href: "/giris", label: "Stok Giriş" },
+  { href: "/cikis", label: "Stok Çıkış" },
+  { href: "/transfer", label: "Transfer" },
+  { href: "/sorgu", label: "Sorgula" },
+];
+
+const buttonClass =
+  "block w-full rounded-xl bg-gray-900 py-5 text-center text-lg font-semibold text-white active:bg-gray-700";
+
+export default function HomePage() {
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-8 px-4 py-8">
-      <h1 className="text-center text-3xl font-bold tracking-tight">
-        Depo Stok Takip
-      </h1>
-      <nav className="flex flex-col gap-4">
-        <Link
-          href="/giris"
-          className="flex min-h-16 items-center justify-center rounded-2xl bg-zinc-900 px-4 text-xl font-semibold text-white active:bg-zinc-700"
-        >
-          Stok Giriş
-        </Link>
-        <Link
-          href="/cikis"
-          className="flex min-h-16 items-center justify-center rounded-2xl bg-zinc-900 px-4 text-xl font-semibold text-white active:bg-zinc-700"
-        >
-          Stok Çıkış
-        </Link>
-        <Link
-          href="/transfer"
-          className="flex min-h-16 items-center justify-center rounded-2xl bg-zinc-900 px-4 text-xl font-semibold text-white active:bg-zinc-700"
-        >
-          Transfer
-        </Link>
-        <Link
-          href="/sorgu"
-          className="flex min-h-16 items-center justify-center rounded-2xl bg-zinc-900 px-4 text-xl font-semibold text-white active:bg-zinc-700"
-        >
-          Sorgula
-        </Link>
-      </nav>
-    </main>
+    <PageShell title="Depo Stok Takip" showBackLink={false}>
+      {(profile) => (
+        <nav className="space-y-4">
+          {actions.map((a) => (
+            <Link key={a.href} href={a.href} className={buttonClass}>
+              {a.label}
+            </Link>
+          ))}
+
+          {profile.role === "sorumlu" && (
+            <Link
+              href="/yonetim"
+              className="block w-full rounded-xl border-2 border-gray-900 bg-white py-5 text-center text-lg font-semibold text-gray-900 active:bg-gray-100"
+            >
+              Yönetim
+            </Link>
+          )}
+        </nav>
+      )}
+    </PageShell>
   );
 }
