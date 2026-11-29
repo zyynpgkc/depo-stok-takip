@@ -5,11 +5,11 @@
 // Kötü durum: Yetkisiz kullanıcı düzeltme yapmaya çalışırsa veritabanı reddeder.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getSupabase } from "../lib/supabase";
+import { submitOrQueue } from "../lib/offline";
 import { COUNT_STATUS_LABELS, getCounts, type StockCount } from "../lib/admin";
 import { formatDate, formatQty, friendlyError, newRequestId } from "../lib/helpers";
 
-type Notice = { id: number; kind: "error" | "success"; text: string };
+type Notice = { id: number; kind: "error" | "success" | "queued"; text: string };
 
 function diffText(diff: number, unit: string): string {
   if (diff === 0) return "Fark yok";
@@ -44,14 +44,26 @@ export default function CountReview() {
     setNotice(null);
     if (!requestIds.current[c.id]) requestIds.current[c.id] = newRequestId();
     try {
-      const { data, error } = await getSupabase().rpc("count_review", {
-        p_request_id: requestIds.current[c.id],
-        p_count_id: c.id,
-        p_approve: approve,
-      });
-      if (error) throw error;
+      const requestId = requestIds.current[c.id];
+      const result = await submitOrQueue(
+        requestId,
+        "count_review",
+        { p_request_id: requestId, p_count_id: c.id, p_approve: approve },
+        `Sayım #${c.id} ${approve ? "onay" : "red"}: ${c.product_name} (${c.location_label}), fark ${diffText(
+          c.diff,
+          c.unit
+        )}`
+      );
       delete requestIds.current[c.id];
-      setNotice({ id: c.id, kind: "success", text: `Sayım #${c.id}: ${String(data)}` });
+      if (result.queued) {
+        setNotice({
+          id: c.id,
+          kind: "queued",
+          text: "Çevrimdışı: karar sıraya alındı. İnternet gelince otomatik gönderilecek.",
+        });
+        return;
+      }
+      setNotice({ id: c.id, kind: "success", text: `Sayım #${c.id}: ${String(result.data)}` });
       await load();
     } catch (e) {
       setNotice({ id: c.id, kind: "error", text: friendlyError(e) });
@@ -72,7 +84,11 @@ export default function CountReview() {
     notice && notice.id === c.id ? (
       <p
         className={`rounded-lg border p-3 text-sm ${
-          notice.kind === "error" ? "border-red-300 bg-red-50 text-red-700" : "border-green-300 bg-green-50 text-green-800"
+          notice.kind === "error"
+            ? "border-red-300 bg-red-50 text-red-700"
+            : notice.kind === "queued"
+              ? "border-amber-300 bg-amber-50 text-amber-900"
+              : "border-green-300 bg-green-50 text-green-800"
         }`}
       >
         {notice.text}

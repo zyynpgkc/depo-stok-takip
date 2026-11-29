@@ -3,6 +3,7 @@
 
 import { getSupabase } from "./supabase";
 import type { Location } from "./data";
+import { cachedRead } from "./offline";
 
 type Row = Record<string, unknown>;
 type Obj = Record<string, unknown> | null;
@@ -42,7 +43,7 @@ export const STATUS_LABELS: Record<TransferStatus, string> = {
 };
 
 // Tüm aktif raflar (transfer hedefi olarak seçilebilir)
-export async function getAllLocations(): Promise<Location[]> {
+async function getAllLocationsOnline(): Promise<Location[]> {
   const { data, error } = await getSupabase()
     .from("locations")
     .select("id, code, warehouse_id, warehouses(code, name)")
@@ -64,7 +65,7 @@ export async function getAllLocations(): Promise<Location[]> {
 }
 
 // Kullanıcının görebildiği transferler (RLS: kaynak veya hedef deposunda yetkili olduğu transferler)
-export async function getTransfers(limit = 30): Promise<Transfer[]> {
+async function getTransfersOnline(limit: number): Promise<Transfer[]> {
   const { data, error } = await getSupabase()
     .from("transfers")
     .select(
@@ -104,4 +105,13 @@ export async function getTransfers(limit = 30): Promise<Transfer[]> {
       receiver_name: receiver?.full_name ? str(receiver.full_name) : null,
     };
   });
+}
+
+// Çevrimdışı destekli sürümler
+export async function getAllLocations(): Promise<Location[]> {
+  return cachedRead("locations:all", getAllLocationsOnline);
+}
+
+export async function getTransfers(limit = 30): Promise<Transfer[]> {
+  return cachedRead(`transfers:${limit}`, () => getTransfersOnline(limit));
 }

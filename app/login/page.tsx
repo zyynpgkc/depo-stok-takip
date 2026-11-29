@@ -5,6 +5,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { getSupabase } from "../../lib/supabase";
+import PwaRegister from "../../components/PwaRegister";
+import { isNetworkError } from "../../lib/offline";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,9 +18,9 @@ export default function LoginPage() {
   // Zaten giriş yapmışsa doğrudan ana sayfaya gönder
   useEffect(() => {
     getSupabase()
-      .auth.getUser()
+      .auth.getSession()
       .then(({ data }) => {
-        if (data.user) router.replace("/");
+        if (data.session) router.replace("/");
       })
       .catch(() => {});
   }, [router]);
@@ -39,13 +41,15 @@ export default function LoginPage() {
         password,
       });
 
-      if (signInError) {
+      if (signInError && isNetworkError(signInError)) {
+        setError("Bağlantı yok. Giriş yapmak için internet gerekir; giriş yaptıktan sonra uygulama çevrimdışı da çalışır.");
+      } else if (signInError) {
         setError("E-posta veya şifre hatalı.");
       } else {
         router.replace("/");
       }
     } catch {
-      setError("Bağlantı sorunu. İnternetinizi kontrol edip tekrar deneyin.");
+      setError("Bağlantı yok. Giriş yapmak için internet gerekir; giriş yaptıktan sonra uygulama çevrimdışı da çalışır.");
     } finally {
       setSubmitting(false);
     }
@@ -53,6 +57,7 @@ export default function LoginPage() {
 
   return (
     <main className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
+      <PwaRegister />
       <form
         onSubmit={handleSubmit}
         className="w-full max-w-sm space-y-4 rounded-2xl border bg-white p-6 shadow-sm"

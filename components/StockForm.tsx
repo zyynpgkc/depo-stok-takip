@@ -6,11 +6,12 @@
 // Kötü durumlar:
 //  - Yetersiz stok, yetkisiz depo, yanlış birim: veritabanı reddeder, mesaj kırmızı kutuda gösterilir
 //  - Çift gönderim: buton işlem sürerken kilitlenir + her işlem tek bir request_id taşır
-//  - Bağlantı kesilmesi: "Tekrar dene" aynı request_id ile gönderir, kayıt iki kez oluşmaz
+//  - Bağlantı kesilmesi / çevrimdışı: işlem telefonda sıraya alınır, internet gelince otomatik gönderilir;
+//    aynı request_id kullanıldığı için kayıt iki kez oluşmaz
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import ProductPicker from "./ProductPicker";
-import { getSupabase } from "../lib/supabase";
+import { submitOrQueue } from "../lib/offline";
 import { getMyLocations, getStockForProduct, type Location, type Product, type StockRow } from "../lib/data";
 import { formatQty, friendlyError, newRequestId, parseQuantity } from "../lib/helpers";
 import type { Profile } from "../lib/useAuth";
@@ -37,6 +38,7 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<Success | null>(null);
+  const [queued, setQueued] = useState<string | null>(null);
 
   // Bu işlemin kimliği: hata/tekrar denemede aynı kalır, başarıdan sonra sıfırlanır
   const requestIdRef = useRef<string | null>(null);
@@ -85,12 +87,14 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
     setStockRows([]);
     setError(null);
     setSuccess(null);
+    setQueued(null);
     requestIdRef.current = null;
   }
 
   async function submit() {
     setError(null);
     setSuccess(null);
+    setQueued(null);
 
     if (!product) return setError("Önce bir ürün seçin.");
     if (locationId === "") return setError("Raf seçin.");
@@ -105,9 +109,15 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
 
     if (!requestIdRef.current) requestIdRef.current = newRequestId();
 
+    const loc = locations.find((l) => l.id === locationId);
+    const label = `${mode === "giris" ? "Stok giriş" : "Stok çıkış"}: ${formatQty(quantity, product.unit)} ${
+      product.name
+    } (${loc ? locationLabel(loc) : ""})`;
+
     setSubmitting(true);
     try {
-      const { data, error: rpcError } = await getSupabase().rpc(
+      const result = await submitOrQueue(
+        requestIdRef.current,
         mode === "giris" ? "stock_in" : "stock_out",
         {
           p_request_id: requestIdRef.current,
@@ -115,12 +125,19 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
           p_location_id: locationId,
           p_quantity: quantity,
           p_note: note.trim() || null,
-        }
+        },
+        label
       );
-      if (rpcError) throw rpcError;
 
-      const after = Number(data);
-      const loc = locations.find((l) => l.id === locationId);
+      if (result.queued) {
+        setQueued(label);
+        requestIdRef.current = null;
+        setQtyText("");
+        setNote("");
+        return;
+      }
+
+      const after = Number(result.data);
       setSuccess({
         productName: `${product.code} ${product.name}`,
         unit: product.unit,
@@ -218,6 +235,17 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
           >
             Tekrar dene
           </button>
+        </div>
+      )}
+
+      {queued && (
+        <div role="status" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
+          <p className="font-semibold">Çevrimdışı: işlem sıraya alındı ⏳</p>
+          <p>{queued}</p>
+          <p className="text-sm">
+            İnternet gelince otomatik gönderilecek. Stok yetersiz çıkarsa işlem reddedilir ve sayfanın üstünde
+            kırmızıyla gösterilir.
+          </p>
         </div>
       )}
 

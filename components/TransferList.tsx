@@ -6,13 +6,13 @@
 // Kötü durum: Transfer gönderildi ama teslim alınmadı -> "Yolda" olarak kalır ve burada görünür.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getSupabase } from "../lib/supabase";
+import { submitOrQueue } from "../lib/offline";
 import { getMyLocations } from "../lib/data";
 import { getTransfers, STATUS_LABELS, type Transfer } from "../lib/transfers";
 import { formatDate, formatQty, friendlyError, newRequestId } from "../lib/helpers";
 import type { Profile } from "../lib/useAuth";
 
-type Notice = { id: number; kind: "error" | "success"; text: string };
+type Notice = { id: number; kind: "error" | "success" | "queued"; text: string };
 
 const STATUS_STYLES: Record<string, string> = {
   yolda: "bg-amber-100 text-amber-800",
@@ -61,21 +61,34 @@ export default function TransferList({ profile, refreshKey }: { profile: Profile
     setBusyId(t.id);
     setNotice(null);
     try {
-      const sb = getSupabase();
-      const { error } =
+      const requestId = requestIdFor(action, t.id);
+      const result =
         action === "receive"
-          ? await sb.rpc("transfer_receive", {
-              p_request_id: requestIdFor("receive", t.id),
-              p_transfer_id: t.id,
-            })
-          : await sb.rpc("transfer_cancel", {
-              p_request_id: requestIdFor("cancel", t.id),
-              p_transfer_id: t.id,
-              p_note: null,
-            });
-      if (error) throw error;
+          ? await submitOrQueue(
+              requestId,
+              "transfer_receive",
+              { p_request_id: requestId, p_transfer_id: t.id },
+              `Transfer #${t.id} teslim al: ${formatQty(t.quantity, t.unit)} ${t.product_name} → ${t.to_label}`
+            )
+          : await submitOrQueue(
+              requestId,
+              "transfer_cancel",
+              { p_request_id: requestId, p_transfer_id: t.id, p_note: null },
+              `Transfer #${t.id} iptal: ${formatQty(t.quantity, t.unit)} ${t.product_name} → ${t.from_label} rafına iade`
+            );
 
       delete requestIds.current[`${action}-${t.id}`];
+
+      if (result.queued) {
+        setNotice({
+          id: t.id,
+          kind: "queued",
+          text: "Çevrimdışı: işlem sıraya alındı. İnternet gelince otomatik gönderilecek.",
+        });
+        setConfirmCancelId(null);
+        return;
+      }
+
       setNotice({
         id: t.id,
         kind: "success",
@@ -138,7 +151,9 @@ export default function TransferList({ profile, refreshKey }: { profile: Profile
             className={`rounded-lg border p-3 text-sm ${
               notice.kind === "error"
                 ? "border-red-300 bg-red-50 text-red-700"
-                : "border-green-300 bg-green-50 text-green-800"
+                : notice.kind === "queued"
+                  ? "border-amber-300 bg-amber-50 text-amber-900"
+                  : "border-green-300 bg-green-50 text-green-800"
             }`}
           >
             {notice.text}

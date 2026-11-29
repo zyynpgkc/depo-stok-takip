@@ -5,10 +5,13 @@
 //  - üst bilgi çubuğu: kullanıcı adı, rol, Çıkış butonu
 //  - sayfa başlığı ve "Ana sayfaya dön" linki
 //  - isteğe bağlı rol kontrolü (örn. sadece sorumlu)
+//  - çevrimdışı durum çubuğu ve işlem kuyruğu (OfflineBar)
 
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useAuth, roleLabel, type Profile, type Role } from "../lib/useAuth";
+import OfflineBar from "./OfflineBar";
+import PwaRegister from "./PwaRegister";
 
 type Props = {
   title: string;
@@ -57,6 +60,9 @@ export default function PageShell({ title, showBackLink = true, requireRole, chi
           Çıkış
         </button>
       </header>
+
+      <PwaRegister />
+      <OfflineBar />
 
       <main className="mx-auto w-full max-w-md p-4">
         <h1 className="mb-6 mt-2 text-center text-2xl font-bold text-gray-900">{title}</h1>

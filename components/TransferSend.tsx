@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import ProductPicker from "./ProductPicker";
-import { getSupabase } from "../lib/supabase";
+import { submitOrQueue } from "../lib/offline";
 import { getMyLocations, getStockForProduct, type Location, type Product, type StockRow } from "../lib/data";
 import { getAllLocations } from "../lib/transfers";
 import { formatQty, friendlyError, newRequestId, parseQuantity } from "../lib/helpers";
@@ -33,6 +33,7 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<Success | null>(null);
+  const [queued, setQueued] = useState<string | null>(null);
   const requestIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -74,12 +75,14 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
     setStockRows([]);
     setError(null);
     setSuccess(null);
+    setQueued(null);
     requestIdRef.current = null;
   }
 
   async function submit() {
     setError(null);
     setSuccess(null);
+    setQueued(null);
 
     if (!product) return setError("Önce bir ürün seçin.");
     if (fromId === "") return setError("Kaynak rafı seçin.");
@@ -96,24 +99,40 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
 
     if (!requestIdRef.current) requestIdRef.current = newRequestId();
 
+    const from = myLocations.find((l) => l.id === fromId);
+    const to = allLocations.find((l) => l.id === toId);
+    const text = `${formatQty(quantity, product.unit)} ${product.name}: ${from ? label(from) : ""} → ${
+      to ? label(to) : ""
+    }`;
+
     setSubmitting(true);
     try {
       const before = qtyAt(fromId);
-      const { data, error: rpcError } = await getSupabase().rpc("transfer_send", {
-        p_request_id: requestIdRef.current,
-        p_product_id: product.id,
-        p_from_location_id: fromId,
-        p_to_location_id: toId,
-        p_quantity: quantity,
-        p_note: note.trim() || null,
-      });
-      if (rpcError) throw rpcError;
+      const result = await submitOrQueue(
+        requestIdRef.current,
+        "transfer_send",
+        {
+          p_request_id: requestIdRef.current,
+          p_product_id: product.id,
+          p_from_location_id: fromId,
+          p_to_location_id: toId,
+          p_quantity: quantity,
+          p_note: note.trim() || null,
+        },
+        `Transfer gönder: ${text}`
+      );
 
-      const from = myLocations.find((l) => l.id === fromId);
-      const to = allLocations.find((l) => l.id === toId);
+      if (result.queued) {
+        setQueued(text);
+        requestIdRef.current = null;
+        setQtyText("");
+        setNote("");
+        return;
+      }
+
       setSuccess({
-        transferId: Number(data),
-        text: `${formatQty(quantity, product.unit)} ${product.name}: ${from ? label(from) : ""} → ${to ? label(to) : ""}`,
+        transferId: Number(result.data),
+        text,
         before,
         after: before - quantity,
         unit: product.unit,
@@ -224,6 +243,14 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
           >
             Tekrar dene
           </button>
+        </div>
+      )}
+
+      {queued && (
+        <div role="status" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
+          <p className="font-semibold">Çevrimdışı: transfer sıraya alındı ⏳</p>
+          <p>{queued}</p>
+          <p className="text-sm">İnternet gelince otomatik gönderilecek ve &quot;Yolda&quot; durumuna geçecek.</p>
         </div>
       )}
 

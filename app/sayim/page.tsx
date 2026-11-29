@@ -8,10 +8,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import PageShell from "../../components/PageShell";
 import ProductPicker from "../../components/ProductPicker";
-import { getSupabase } from "../../lib/supabase";
+import { submitOrQueue } from "../../lib/offline";
 import { getMyLocations, getStockForProduct, type Location, type Product, type StockRow } from "../../lib/data";
 import { COUNT_STATUS_LABELS, getCounts, type StockCount } from "../../lib/admin";
-import { formatDate, formatQty, friendlyError, parseQuantity } from "../../lib/helpers";
+import { formatDate, formatQty, friendlyError, newRequestId, parseQuantity } from "../../lib/helpers";
 import type { Profile } from "../../lib/useAuth";
 
 const STATUS_STYLES: Record<string, string> = {
@@ -93,15 +93,35 @@ function CountScreen({ profile }: { profile: Profile }) {
       return setError(`Bu ürünün birimi "${product.unit}". Sayılan miktar tam sayı olmalı.`);
     }
 
+    const loc = locations.find((l) => l.id === locationId);
+    const sysNow = systemQty(locationId);
+
     setSubmitting(true);
     try {
-      const { data, error: rpcError } = await getSupabase().rpc("count_submit", {
-        p_product_id: product.id,
-        p_location_id: locationId,
-        p_counted_qty: counted,
-        p_note: note.trim() || null,
-      });
-      if (rpcError) throw rpcError;
+      const result = await submitOrQueue(
+        newRequestId(),
+        "count_submit",
+        {
+          p_product_id: product.id,
+          p_location_id: locationId,
+          p_counted_qty: counted,
+          p_note: note.trim() || null,
+        },
+        `Sayım: ${product.name} (${loc ? `${loc.warehouse_name} / ${loc.code}` : ""}), sayılan ${formatQty(
+          counted,
+          product.unit
+        )}, fark ${diffText(counted - sysNow, product.unit)}`
+      );
+
+      if (result.queued) {
+        setSuccess(
+          `Çevrimdışı: sayım sıraya alındı ⏳ İnternet gelince otomatik gönderilecek, sonra sorumlunun onayına düşecek.`
+        );
+        setQtyText("");
+        setNote("");
+        return;
+      }
+      const data = result.data;
 
       const sys = systemQty(locationId);
       setSuccess(

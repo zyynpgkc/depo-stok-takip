@@ -2,6 +2,7 @@
 // (Sayım gönderme ve onay/red işlemleri veritabanı fonksiyonlarıyla, rpc üzerinden yapılır.)
 
 import { getSupabase } from "./supabase";
+import { cachedRead } from "./offline";
 
 type Row = Record<string, unknown>;
 type Obj = Record<string, unknown> | null;
@@ -32,7 +33,7 @@ export type CriticalItem = {
   total_quantity: number;
 };
 
-export async function getCriticalStock(): Promise<CriticalItem[]> {
+async function getCriticalStockOnline(): Promise<CriticalItem[]> {
   const { data, error } = await getSupabase()
     .from("critical_stock")
     .select("id, code, name, unit, critical_level, total_quantity")
@@ -48,7 +49,7 @@ export async function getCriticalStock(): Promise<CriticalItem[]> {
   }));
 }
 
-export async function getPendingTransferCount(): Promise<number> {
+async function getPendingTransferCountOnline(): Promise<number> {
   const { count, error } = await getSupabase()
     .from("transfers")
     .select("id", { count: "exact", head: true })
@@ -85,7 +86,7 @@ export const COUNT_STATUS_LABELS: Record<CountStatus, string> = {
 };
 
 // RLS: personel sadece kendi sayımlarını, sorumlu hepsini görür
-export async function getCounts(limit = 30): Promise<StockCount[]> {
+async function getCountsOnline(limit: number): Promise<StockCount[]> {
   const { data, error } = await getSupabase()
     .from("stock_counts")
     .select(
@@ -128,7 +129,7 @@ export async function getCounts(limit = 30): Promise<StockCount[]> {
 
 export type UserOption = { id: string; full_name: string; role: string };
 
-export async function getUsers(): Promise<UserOption[]> {
+async function getUsersOnline(): Promise<UserOption[]> {
   const { data, error } = await getSupabase()
     .from("profiles")
     .select("id, full_name, role")
@@ -155,7 +156,7 @@ export type MovementRow = {
   to_label: string | null;
 };
 
-export async function getMovements(filters: { userId?: string; type?: string }, limit = 50): Promise<MovementRow[]> {
+async function getMovementsOnline(filters: { userId?: string; type?: string }, limit: number): Promise<MovementRow[]> {
   let query = getSupabase()
     .from("stock_movements")
     .select(
@@ -192,4 +193,28 @@ export async function getMovements(filters: { userId?: string; type?: string }, 
       to_label: to ? locLabel(to) : null,
     };
   });
+}
+
+// ---------- Çevrimdışı destekli sürümler ----------
+
+export async function getCriticalStock(): Promise<CriticalItem[]> {
+  return cachedRead("admin:critical", getCriticalStockOnline);
+}
+
+export async function getPendingTransferCount(): Promise<number> {
+  return cachedRead("admin:pending-transfers", getPendingTransferCountOnline);
+}
+
+export async function getCounts(limit = 30): Promise<StockCount[]> {
+  return cachedRead(`counts:${limit}`, () => getCountsOnline(limit));
+}
+
+export async function getUsers(): Promise<UserOption[]> {
+  return cachedRead("admin:users", getUsersOnline);
+}
+
+export async function getMovements(filters: { userId?: string; type?: string }, limit = 50): Promise<MovementRow[]> {
+  return cachedRead(`admin:movements:${filters.userId ?? ""}:${filters.type ?? ""}:${limit}`, () =>
+    getMovementsOnline(filters, limit)
+  );
 }

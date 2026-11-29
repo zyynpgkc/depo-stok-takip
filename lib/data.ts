@@ -2,6 +2,7 @@
 
 import { getSupabase } from "./supabase";
 import type { Profile } from "./useAuth";
+import { cachedRead, isBrowserOffline, isNetworkError, loadCache, saveCache } from "./offline";
 
 export type Unit = "adet" | "koli" | "kg";
 
@@ -49,7 +50,7 @@ function one(value: unknown): Named {
   return (value as Named) ?? null;
 }
 
-export async function searchProducts(term: string): Promise<Product[]> {
+async function searchProductsOnline(term: string): Promise<Product[]> {
   const t = term.trim().replace(/[,()%*\\]/g, " ").trim();
   let query = getSupabase()
     .from("products")
@@ -73,7 +74,7 @@ export async function searchProducts(term: string): Promise<Product[]> {
 }
 
 // Kullanıcının işlem yapabileceği raflar (personel: kendi depoları, sorumlu: hepsi)
-export async function getMyLocations(profile: Profile): Promise<Location[]> {
+async function getMyLocationsOnline(profile: Profile): Promise<Location[]> {
   const sb = getSupabase();
   let query = sb
     .from("locations")
@@ -108,7 +109,7 @@ export async function getMyLocations(profile: Profile): Promise<Location[]> {
   });
 }
 
-export async function getStockForProduct(productId: number): Promise<StockRow[]> {
+async function getStockForProductOnline(productId: number): Promise<StockRow[]> {
   const { data, error } = await getSupabase()
     .from("stock")
     .select("location_id, quantity, locations(code, warehouses(name))")
@@ -130,7 +131,7 @@ export async function getStockForProduct(productId: number): Promise<StockRow[]>
     .sort((a, b) => (a.warehouse_name + a.location_code).localeCompare(b.warehouse_name + b.location_code));
 }
 
-export async function getRecentMovements(productId: number, limit = 10): Promise<Movement[]> {
+async function getRecentMovementsOnline(productId: number, limit: number): Promise<Movement[]> {
   const { data, error } = await getSupabase()
     .from("stock_movements")
     .select(
@@ -153,6 +154,110 @@ export async function getRecentMovements(productId: number, limit = 10): Promise
     from_code: one(m.from_loc)?.code ?? null,
     to_code: one(m.to_loc)?.code ?? null,
   }));
+}
+
+// ---------------- Çevrimdışı destekli sürümler ----------------
+
+const OFFLINE_NO_DATA =
+  "Çevrimdışısınız ve bu veri daha önce telefona kaydedilmemiş. İnternete bağlanınca tekrar deneyin.";
+
+function trLower(text: string): string {
+  return text.toLocaleLowerCase("tr");
+}
+
+// Ürün arama: internet yoksa telefona kaydedilmiş ürün listesinde arar
+export async function searchProducts(term: string): Promise<Product[]> {
+  if (!isBrowserOffline()) {
+    try {
+      return await searchProductsOnline(term);
+    } catch (e) {
+      if (!isNetworkError(e)) throw e;
+    }
+  }
+  const all = loadCache<Product[]>("products:all");
+  if (!all) throw new Error(OFFLINE_NO_DATA);
+  const t = trLower(term.trim());
+  return all.value
+    .filter((p) => trLower(p.code).includes(t) || trLower(p.name).includes(t))
+    .slice(0, 20);
+}
+
+export async function getMyLocations(profile: Profile): Promise<Location[]> {
+  return cachedRead(`locations:mine:${profile.id}`, () => getMyLocationsOnline(profile));
+}
+
+type SnapshotStock = StockRow & { product_id: number };
+
+// Ürünün raflardaki stoğu: internet yoksa telefondaki son kayıt
+export async function getStockForProduct(productId: number): Promise<StockRow[]> {
+  if (!isBrowserOffline()) {
+    try {
+      const rows = await getStockForProductOnline(productId);
+      saveCache(`stock:${productId}`, rows);
+      return rows;
+    } catch (e) {
+      if (!isNetworkError(e)) throw e;
+    }
+  }
+  const own = loadCache<StockRow[]>(`stock:${productId}`);
+  const snap = loadCache<SnapshotStock[]>("stock:all");
+  if (own && (!snap || own.savedAt >= snap.savedAt)) return own.value;
+  if (snap) return snap.value.filter((r) => r.product_id === productId);
+  throw new Error(OFFLINE_NO_DATA);
+}
+
+export async function getRecentMovements(productId: number, limit = 10): Promise<Movement[]> {
+  return cachedRead(`movements:${productId}:${limit}`, () => getRecentMovementsOnline(productId, limit));
+}
+
+// Giriş yapıldığında (internet varsa) tüm ürünleri ve stokları telefona kaydeder,
+// böylece daha önce bakılmamış ürünler de çevrimdışı aranabilir.
+export async function refreshSnapshot(): Promise<void> {
+  if (isBrowserOffline()) return;
+  const sb = getSupabase();
+
+  const { data: products, error: e1 } = await sb
+    .from("products")
+    .select("id, code, name, unit, critical_level")
+    .eq("is_active", true)
+    .order("code")
+    .limit(1000);
+  if (e1) throw e1;
+  saveCache(
+    "products:all",
+    ((products ?? []) as unknown as Row[]).map((p) => ({
+      id: Number(p.id),
+      code: String(p.code),
+      name: String(p.name),
+      unit: p.unit as Unit,
+      critical_level: Number(p.critical_level),
+    }))
+  );
+
+  const { data: stock, error: e2 } = await sb
+    .from("stock")
+    .select("product_id, location_id, quantity, locations(code, warehouses(name))")
+    .limit(5000);
+  if (e2) throw e2;
+  saveCache(
+    "stock:all",
+    ((stock ?? []) as unknown as Row[]).map((s) => {
+      const l = one(s.locations as unknown) as ({ code?: string; warehouses?: unknown } | null);
+      const w = one(l?.warehouses);
+      return {
+        product_id: Number(s.product_id),
+        location_id: Number(s.location_id),
+        quantity: Number(s.quantity),
+        location_code: l?.code ?? "",
+        warehouse_name: w?.name ?? "",
+      };
+    })
+  );
+}
+
+// Çevrimdışı gösterilen verinin ne zaman kaydedildiği
+export function snapshotTime(): number | null {
+  return loadCache<unknown>("stock:all")?.savedAt ?? null;
 }
 
 export const MOVEMENT_LABELS: Record<string, string> = {
