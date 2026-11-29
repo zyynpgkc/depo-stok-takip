@@ -42,7 +42,7 @@ telefondan yapılabildiği bir web uygulaması. Arayüz dili **Türkçe**.
 - `products(id, code, name, unit['adet'|'koli'|'kg'], critical_level, is_active)`
 - `stock(product_id, location_id, quantity)` – anlık stok
 - `stock_movements(id, request_id, type, product_id, from_location_id, to_location_id, quantity, user_id, transfer_id, note, created_at)`
-  - type: `giris` | `cikis` | `transfer_cikis` | `transfer_giris` | `duzeltme`
+  - type: `giris` | `cikis` | `transfer_cikis` | `transfer_giris` | `transfer_iptal` | `duzeltme`
 - `transfers(id, product_id, from_location_id, to_location_id, quantity, status['yolda'|'teslim_alindi'|'iptal'], created_by, received_by, ...)`
 - `stock_counts(id, product_id, location_id, system_qty, counted_qty, status['bekliyor'|'onaylandi'|'reddedildi'], counted_by, approved_by, ...)`
 - Görünüm: `critical_stock(id, code, name, unit, critical_level, total_quantity)`

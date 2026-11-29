@@ -160,5 +160,6 @@ export const MOVEMENT_LABELS: Record<string, string> = {
   cikis: "Çıkış",
   transfer_cikis: "Transfer gönderimi",
   transfer_giris: "Transfer teslimi",
+  transfer_iptal: "Transfer iptali (kaynağa iade)",
   duzeltme: "Sayım düzeltmesi",
 };
