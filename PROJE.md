@@ -2,6 +2,11 @@
 
 Bu dosya, projede çalışan AI asistanı ve ekip üyeleri içindir. Her görevden önce okuyun.
 
+## Senaryo
+**Eczane & Kozmetik Dağıtım Deposu.** Ankara'da merkez depo, Denizli, İstanbul ve İzmir'de şube depolar.
+Ürünler: kişisel bakım/kozmetik, hijyen/medikal sarf ve dökme hammadde (kg).
+Raf düzeni: **A** = kişisel bakım & kozmetik, **B** = hijyen & medikal sarf, **C** = dökme hammadde.
+
 ## Amaç
 Bir deponun ürün giriş, çıkış, transfer, sayım ve stok sorgulama işlemlerinin
 telefondan yapılabildiği bir web uygulaması. Arayüz dili **Türkçe**.
@@ -73,9 +78,11 @@ Arayüz bu mesajı (`error.message`) kullanıcıya olduğu gibi gösterir.
 - Basit ve sade; gereksiz animasyon yok.
 
 ## Test kullanıcıları (şifreler README'de, burada yok)
-- `sorumlu@example.com` – sorumlu, tüm depolar
-- `personel1@example.com` – personel, Merkez Depo (MRK)
-- `personel2@example.com` – personel, Şube Depo (SBE)
+- `sorumlu@example.com` – Ayşe Yılmaz, sorumlu, tüm depolar
+- `personel1@example.com` – Ali Demir, personel, Ankara Merkez Depo (ANK)
+- `personel2@example.com` – Veli Kaya, personel, Denizli (DNZ), İstanbul (IST), İzmir (IZM) şubeleri
+
+Örnek veriyi sıfırlamak için: `supabase/06_veri_sifirla.sql`
 
 ## Çalışma şekli
 - Küçük adımlarla ilerle; her adımdan sonra ne değiştiğini kısa ve Türkçe açıkla.

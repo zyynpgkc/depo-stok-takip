@@ -1,15 +1,12 @@
 "use client";
 
 import PageShell from "../../components/PageShell";
+import StockForm from "../../components/StockForm";
 
 export default function Page() {
   return (
     <PageShell title="Stok Giriş">
-      {() => (
-        <p className="rounded-lg border bg-white p-4 text-center text-gray-600">
-          Bu ekran bir sonraki adımda yapılacak.
-        </p>
-      )}
+      {(profile) => <StockForm mode="giris" profile={profile} />}
     </PageShell>
   );
 }
