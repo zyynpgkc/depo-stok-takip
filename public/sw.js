@@ -6,7 +6,7 @@
 // - /_next/static dosyaları: önce önbellek (bu dosyaların adı içeriğe göre değiştiği için güvenli).
 // - Supabase (veritabanı) isteklerine DOKUNULMAZ; veri önbelleği uygulamanın kendisindedir (lib/offline.ts).
 
-const VERSION = "depo-v1";
+const VERSION = "depo-v2"; // kod her güncellendiğinde artırılır: telefon tüm sayfaları yeniden kaydeder
 const PAGES = ["/", "/login", "/giris", "/cikis", "/transfer", "/sorgu", "/sayim", "/yonetim"];
 const EXTRA = ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/apple-touch-icon.png"];
 

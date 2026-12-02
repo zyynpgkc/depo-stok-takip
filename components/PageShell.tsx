@@ -62,7 +62,7 @@ export default function PageShell({ title, showBackLink = true, requireRole, chi
       </header>
 
       <PwaRegister />
-      <OfflineBar />
+      <OfflineBar profile={profile} />
 
       <main className="mx-auto w-full max-w-md p-4">
         <h1 className="mb-6 mt-2 text-center text-2xl font-bold text-gray-900">{title}</h1>

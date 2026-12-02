@@ -5,13 +5,33 @@
 //  - Sırada bekleyen işlemler, "Şimdi gönder" butonu
 //  - Gönderilemeyen (reddedilen) işlemler kırmızıyla, nedeniyle birlikte
 // İnternet geri gelince sıradaki işlemler otomatik gönderilir.
+// Giriş yapılınca (internet varsa) tüm ekranların ihtiyaç duyduğu veriler telefona kaydedilir;
+// böylece uygulama daha sonra hiç internet olmadan açılıp her ekranda kullanılabilir.
+
+// Tüm ekranların verisini önbelleğe alır (her okuma fonksiyonu sonucunu telefona kaydeder)
+async function warmAllCaches(profile: Profile): Promise<void> {
+  const tasks: Promise<unknown>[] = [
+    refreshSnapshot(),
+    getMyLocations(profile),
+    getAllLocations(),
+    getTransfers(),
+    getCounts(10),
+  ];
+  if (profile.role === "sorumlu") {
+    tasks.push(getCounts(40), getCriticalStock(), getPendingTransferCount(), getUsers(), getMovements({}));
+  }
+  await Promise.allSettled(tasks);
+}
 
 import { useCallback, useEffect, useState } from "react";
 import { dismissQueueItem, getQueue, QUEUE_EVENT, syncQueue, type QueueItem } from "../lib/offline";
-import { refreshSnapshot, snapshotTime } from "../lib/data";
+import { getMyLocations, refreshSnapshot, snapshotTime } from "../lib/data";
+import { getAllLocations, getTransfers } from "../lib/transfers";
+import { getCounts, getCriticalStock, getMovements, getPendingTransferCount, getUsers } from "../lib/admin";
+import type { Profile } from "../lib/useAuth";
 import { formatDate } from "../lib/helpers";
 
-export default function OfflineBar() {
+export default function OfflineBar({ profile }: { profile: Profile }) {
   const [online, setOnline] = useState(true);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [open, setOpen] = useState(false);
@@ -32,13 +52,13 @@ export default function OfflineBar() {
         setMessage(
           `${sent} işlem gönderildi` + (rejected > 0 ? `, ${rejected} işlem reddedildi (aşağıda nedeni yazıyor).` : ".")
         );
-        refreshSnapshot().catch(() => {});
+        warmAllCaches(profile).then(refresh);
       }
     } finally {
       setSyncing(false);
       refresh();
     }
-  }, [refresh]);
+  }, [refresh, profile]);
 
   useEffect(() => {
     setOnline(typeof navigator === "undefined" ? true : navigator.onLine);
@@ -57,9 +77,7 @@ export default function OfflineBar() {
     // Sayfa açılırken internet varsa: bekleyenleri gönder, telefondaki veriyi güncelle
     if (typeof navigator === "undefined" || navigator.onLine) {
       sync();
-      refreshSnapshot()
-        .then(refresh)
-        .catch(() => {});
+      warmAllCaches(profile).then(refresh);
     }
 
     return () => {
@@ -67,7 +85,7 @@ export default function OfflineBar() {
       window.removeEventListener("offline", goOffline);
       window.removeEventListener(QUEUE_EVENT, refresh);
     };
-  }, [refresh, sync]);
+  }, [refresh, sync, profile]);
 
   const pending = queue.filter((q) => q.status === "bekliyor");
   const rejected = queue.filter((q) => q.status === "reddedildi");
