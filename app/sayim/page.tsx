@@ -115,7 +115,9 @@ function CountScreen({ profile }: { profile: Profile }) {
 
       if (result.queued) {
         setSuccess(
-          `Çevrimdışı: sayım sıraya alındı ⏳ İnternet gelince otomatik gönderilecek, sonra sorumlunun onayına düşecek.`
+          result.reason === "timeout"
+            ? "Sunucu geç yanıt verdi: sayım sıraya alındı ⏳ Otomatik tekrar denenecek, sonra sorumlunun onayına düşecek."
+            : "Çevrimdışı: sayım sıraya alındı ⏳ İnternet gelince otomatik gönderilecek, sonra sorumlunun onayına düşecek."
         );
         setQtyText("");
         setNote("");

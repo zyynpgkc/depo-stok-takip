@@ -59,7 +59,9 @@ export default function CountReview() {
         setNotice({
           id: c.id,
           kind: "queued",
-          text: "Çevrimdışı: karar sıraya alındı. İnternet gelince otomatik gönderilecek.",
+          text: result.reason === "timeout"
+              ? "Sunucu geç yanıt verdi: işlem sıraya alındı, otomatik tekrar denenecek."
+              : "Çevrimdışı: işlem sıraya alındı. İnternet gelince otomatik gönderilecek.",
         });
         return;
       }

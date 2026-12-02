@@ -83,7 +83,9 @@ export default function TransferList({ profile, refreshKey }: { profile: Profile
         setNotice({
           id: t.id,
           kind: "queued",
-          text: "Çevrimdışı: işlem sıraya alındı. İnternet gelince otomatik gönderilecek.",
+          text: result.reason === "timeout"
+              ? "Sunucu geç yanıt verdi: işlem sıraya alındı, otomatik tekrar denenecek."
+              : "Çevrimdışı: işlem sıraya alındı. İnternet gelince otomatik gönderilecek.",
         });
         setConfirmCancelId(null);
         return;

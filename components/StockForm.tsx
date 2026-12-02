@@ -6,12 +6,14 @@
 // Kötü durumlar:
 //  - Yetersiz stok, yetkisiz depo, yanlış birim: veritabanı reddeder, mesaj kırmızı kutuda gösterilir
 //  - Çift gönderim: buton işlem sürerken kilitlenir + her işlem tek bir request_id taşır
+//  - Yanlış raf/ürün/birim: kaydetmeden önce onay özeti + büyük miktar uyarısı
+//  - Sunucu geç yanıt verirse (10 sn): işlem sıraya alınır, otomatik tekrar denenir
 //  - Bağlantı kesilmesi / çevrimdışı: işlem telefonda sıraya alınır, internet gelince otomatik gönderilir;
 //    aynı request_id kullanıldığı için kayıt iki kez oluşmaz
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import ProductPicker from "./ProductPicker";
-import { submitOrQueue } from "../lib/offline";
+import { submitOrQueue, type QueueReason } from "../lib/offline";
 import { getMyLocations, getStockForProduct, type Location, type Product, type StockRow } from "../lib/data";
 import { formatQty, friendlyError, newRequestId, parseQuantity } from "../lib/helpers";
 import type { Profile } from "../lib/useAuth";
@@ -38,7 +40,8 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<Success | null>(null);
-  const [queued, setQueued] = useState<string | null>(null);
+  const [queued, setQueued] = useState<{ label: string; reason: QueueReason } | null>(null);
+  const [confirm, setConfirm] = useState<{ quantity: number; warnings: string[] } | null>(null);
 
   // Bu işlemin kimliği: hata/tekrar denemede aynı kalır, başarıdan sonra sıfırlanır
   const requestIdRef = useRef<string | null>(null);
@@ -88,24 +91,63 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
     setError(null);
     setSuccess(null);
     setQueued(null);
+    setConfirm(null);
     requestIdRef.current = null;
   }
 
-  async function submit() {
+  // Formu kontrol eder; geçerliyse miktarı döndürür, değilse hata gösterir
+  function validate(): number | null {
+    if (!product) {
+      setError("Önce bir ürün seçin.");
+      return null;
+    }
+    if (locationId === "") {
+      setError("Raf seçin.");
+      return null;
+    }
+    const quantity = parseQuantity(qtyText);
+    if (quantity === null || quantity <= 0) {
+      setError("Geçerli bir miktar girin (sıfırdan büyük bir sayı).");
+      return null;
+    }
+    if ((product.unit === "adet" || product.unit === "koli") && !Number.isInteger(quantity)) {
+      setError(`Bu ürünün birimi "${product.unit}". Miktar tam sayı olmalı.`);
+      return null;
+    }
+    return quantity;
+  }
+
+  // Onay ekranında gösterilecek dikkat uyarıları
+  function warningsFor(quantity: number): string[] {
+    if (!product || locationId === "") return [];
+    const current = qtyAt(locationId);
+    const unit = product.unit;
+    const list: string[] = [];
+    if (mode === "cikis") {
+      if (quantity > current) {
+        list.push(
+          `Bu raftaki mevcut miktar (${formatQty(current, unit)}) çıkış miktarından az. İşlem büyük ihtimalle reddedilecek. Raf doğru mu?`
+        );
+      } else if (current > 0 && quantity > current / 2) {
+        list.push(`Bu raftaki stoğun yarısından fazlası çıkarılıyor (mevcut: ${formatQty(current, unit)}).`);
+      }
+    } else {
+      if (current > 0 && quantity > current * 2) {
+        list.push(`Giriş miktarı, raftaki mevcut stoğun (${formatQty(current, unit)}) iki katından fazla.`);
+      }
+      if (unit === "adet" && quantity >= 500) {
+        list.push(`Büyük miktar. Birim "adet" — koli sayısını mı girdiniz? Lütfen kontrol edin.`);
+      }
+    }
+    return list;
+  }
+
+  async function submit(quantity: number) {
     setError(null);
     setSuccess(null);
     setQueued(null);
-
-    if (!product) return setError("Önce bir ürün seçin.");
-    if (locationId === "") return setError("Raf seçin.");
-
-    const quantity = parseQuantity(qtyText);
-    if (quantity === null || quantity <= 0) {
-      return setError("Geçerli bir miktar girin (sıfırdan büyük bir sayı).");
-    }
-    if ((product.unit === "adet" || product.unit === "koli") && !Number.isInteger(quantity)) {
-      return setError(`Bu ürünün birimi "${product.unit}". Miktar tam sayı olmalı.`);
-    }
+    setConfirm(null);
+    if (!product || locationId === "") return;
 
     if (!requestIdRef.current) requestIdRef.current = newRequestId();
 
@@ -130,7 +172,7 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
       );
 
       if (result.queued) {
-        setQueued(label);
+        setQueued({ label, reason: result.reason });
         requestIdRef.current = null;
         setQtyText("");
         setNote("");
@@ -159,10 +201,23 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
     }
   }
 
+  // "Kaydet": önce kontrol, sonra onay özeti göster (asıl gönderim onaydan sonra)
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!submitting) submit();
+    if (submitting) return;
+    setError(null);
+    setSuccess(null);
+    setQueued(null);
+    const quantity = validate();
+    if (quantity !== null) setConfirm({ quantity, warnings: warningsFor(quantity) });
   }
+
+  function retry() {
+    const quantity = validate();
+    if (quantity !== null) submit(quantity);
+  }
+
+  const confirmLocation = locations.find((l) => l.id === locationId);
 
   const actionLabel = mode === "giris" ? "Girişi kaydet" : "Çıkışı kaydet";
 
@@ -183,7 +238,10 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
         )}
         <select
           value={locationId}
-          onChange={(e) => setLocationId(e.target.value ? Number(e.target.value) : "")}
+          onChange={(e) => {
+            setLocationId(e.target.value ? Number(e.target.value) : "");
+            setConfirm(null);
+          }}
           disabled={locations.length === 0}
           className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-base"
         >
@@ -204,7 +262,10 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
             type="text"
             inputMode="decimal"
             value={qtyText}
-            onChange={(e) => setQtyText(e.target.value)}
+            onChange={(e) => {
+              setQtyText(e.target.value);
+              setConfirm(null);
+            }}
             placeholder="0"
             className="w-full rounded-lg border border-gray-300 px-4 py-3 text-lg"
           />
@@ -229,7 +290,7 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
           <p>{error}</p>
           <button
             type="button"
-            onClick={() => submit()}
+            onClick={() => retry()}
             disabled={submitting}
             className="rounded-lg border border-red-400 bg-white px-4 py-2 text-sm font-medium disabled:opacity-60"
           >
@@ -240,10 +301,17 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
 
       {queued && (
         <div role="status" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
-          <p className="font-semibold">Çevrimdışı: işlem sıraya alındı ⏳</p>
-          <p>{queued}</p>
+          <p className="font-semibold">
+            {queued.reason === "timeout"
+              ? "Sunucu geç yanıt verdi: işlem sıraya alındı ⏳"
+              : "Çevrimdışı: işlem sıraya alındı ⏳"}
+          </p>
+          <p>{queued.label}</p>
           <p className="text-sm">
-            İnternet gelince otomatik gönderilecek. Stok yetersiz çıkarsa işlem reddedilir ve sayfanın üstünde
+            {queued.reason === "timeout"
+              ? "Otomatik olarak tekrar denenecek; aynı işlem iki kez kaydedilmez."
+              : "İnternet gelince otomatik gönderilecek; aynı işlem iki kez kaydedilmez."}{" "}
+            Stok yetersiz çıkarsa işlem reddedilir ve sayfanın üstünde
             kırmızıyla gösterilir.
           </p>
         </div>
@@ -263,8 +331,57 @@ export default function StockForm({ mode, profile }: { mode: Mode; profile: Prof
         </div>
       )}
 
+      {confirm && product && (
+        <div className="space-y-3 rounded-xl border-2 border-gray-900 bg-white p-4">
+          <p className="font-semibold text-gray-900">Lütfen kontrol edin</p>
+          <dl className="space-y-1 text-sm">
+            <div className="flex justify-between gap-2">
+              <dt className="text-gray-500">İşlem</dt>
+              <dd className="font-semibold">{mode === "giris" ? "STOK GİRİŞİ" : "STOK ÇIKIŞI"}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-gray-500">Ürün</dt>
+              <dd className="text-right">
+                {product.code} · {product.name}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-gray-500">Raf</dt>
+              <dd className="text-right">{confirmLocation ? locationLabel(confirmLocation) : ""}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-gray-500">Miktar</dt>
+              <dd className="text-lg font-bold">{formatQty(confirm.quantity, product.unit)}</dd>
+            </div>
+          </dl>
+          {confirm.warnings.map((w) => (
+            <p key={w} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              ⚠️ {w}
+            </p>
+          ))}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => submit(confirm.quantity)}
+              disabled={submitting}
+              className="flex-1 rounded-xl bg-gray-900 py-3 font-semibold text-white disabled:opacity-50"
+            >
+              Evet, kaydet
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirm(null)}
+              className="flex-1 rounded-xl border border-gray-300 py-3 font-medium"
+            >
+              Vazgeç
+            </button>
+          </div>
+        </div>
+      )}
+
       <button
         type="submit"
+        hidden={confirm !== null}
         disabled={submitting || !product || locationId === ""}
         className="w-full rounded-xl bg-gray-900 py-4 text-lg font-semibold text-white disabled:opacity-50"
       >

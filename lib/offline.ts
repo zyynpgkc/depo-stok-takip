@@ -6,6 +6,7 @@
 // 2) İşlem kuyruğu: İnternet yokken yapılan işlemler (giriş, çıkış, transfer, sayım, onay)
 //    telefonda sıraya alınır; internet gelince SIRAYLA veritabanı fonksiyonlarına gönderilir.
 //    - Her işlem benzersiz request_id taşıdığı için tekrar gönderimde çift kayıt oluşmaz.
+//    - Sunucu 10 saniye içinde yanıt vermezse işlem yine sıraya alınır (yanıt gecikmesi kötü durumu).
 //    - Bu arada stok değiştiyse (örn. yetersiz stok) işlem reddedilir ve kullanıcıya
 //      kırmızı uyarıyla gösterilir; sessizce kaybolmaz.
 
@@ -15,6 +16,40 @@ import { friendlyError } from "./helpers";
 const QUEUE_KEY = "depo:queue";
 const CACHE_PREFIX = "depo:cache:";
 export const QUEUE_EVENT = "depo-queue-changed";
+
+// Sunucudan yanıt bekleme süresi (milisaniye)
+let requestTimeoutMs = 10000;
+export function setRequestTimeoutMs(ms: number): void {
+  requestTimeoutMs = ms;
+}
+
+class RequestTimeoutError extends Error {
+  constructor() {
+    super("Sunucu zamanında yanıt vermedi (zaman aşımı).");
+    this.name = "RequestTimeoutError";
+  }
+}
+
+function isTimeout(err: unknown): boolean {
+  return err instanceof RequestTimeoutError;
+}
+
+// Bir isteği en fazla requestTimeoutMs kadar bekler
+function withTimeout<T>(work: PromiseLike<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new RequestTimeoutError()), requestTimeoutMs);
+    Promise.resolve(work).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
 
 export type QueueItem = {
   id: string;
@@ -33,7 +68,7 @@ export function isBrowserOffline(): boolean {
 }
 
 export function isNetworkError(err: unknown): boolean {
-  if (isBrowserOffline()) return true;
+  if (isBrowserOffline() || isTimeout(err)) return true;
   const text =
     typeof err === "object" && err !== null
       ? `${String((err as { name?: unknown }).name ?? "")} ${String((err as { message?: unknown }).message ?? "")}`
@@ -142,7 +177,9 @@ export function clearOfflineData(): void {
   notify();
 }
 
-export type SubmitResult = { queued: true } | { queued: false; data: unknown };
+export type QueueReason = "offline" | "timeout";
+
+export type SubmitResult = { queued: true; reason: QueueReason } | { queued: false; data: unknown };
 
 // İşlemi gönderir. İnternet yoksa (veya bağlantı koparsa) sıraya alır.
 // İş kuralı hatası (yetersiz stok, yetki vb.) olursa hatayı fırlatır.
@@ -154,14 +191,14 @@ export async function submitOrQueue(
 ): Promise<SubmitResult> {
   if (isBrowserOffline()) {
     enqueue(queueId, fn, args, label);
-    return { queued: true };
+    return { queued: true, reason: "offline" };
   }
   try {
-    const { data, error } = await getSupabase().rpc(fn, args);
+    const { data, error } = await withTimeout(getSupabase().rpc(fn, args));
     if (error) {
       if (isNetworkError(error)) {
         enqueue(queueId, fn, args, label);
-        return { queued: true };
+        return { queued: true, reason: "offline" };
       }
       throw error;
     }
@@ -169,7 +206,7 @@ export async function submitOrQueue(
   } catch (e) {
     if (isNetworkError(e)) {
       enqueue(queueId, fn, args, label);
-      return { queued: true };
+      return { queued: true, reason: isTimeout(e) ? "timeout" : "offline" };
     }
     throw e;
   }
@@ -186,7 +223,7 @@ export async function syncQueue(): Promise<{ sent: number; rejected: number }> {
     for (const item of getQueue()) {
       if (item.status !== "bekliyor") continue;
       try {
-        const { error } = await getSupabase().rpc(item.fn, item.args);
+        const { error } = await withTimeout(getSupabase().rpc(item.fn, item.args));
         if (error) throw error;
         saveQueue(getQueue().filter((q) => q.id !== item.id));
         result.sent++;

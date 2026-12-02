@@ -3,10 +3,11 @@
 // Transfer gönderme formu.
 // Akış: ürün -> kaynak raf (kendi deposu) -> hedef raf (herhangi bir depo) -> miktar -> Gönder
 // Gönderilince stok kaynaktan düşer, transfer "Yolda" olur; hedef depo teslim alınca stoğa eklenir.
+// Kaydetmeden önce onay özeti gösterilir (yanlış raf/depo seçimine karşı).
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import ProductPicker from "./ProductPicker";
-import { submitOrQueue } from "../lib/offline";
+import { submitOrQueue, type QueueReason } from "../lib/offline";
 import { getMyLocations, getStockForProduct, type Location, type Product, type StockRow } from "../lib/data";
 import { getAllLocations } from "../lib/transfers";
 import { formatQty, friendlyError, newRequestId, parseQuantity } from "../lib/helpers";
@@ -33,7 +34,8 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<Success | null>(null);
-  const [queued, setQueued] = useState<string | null>(null);
+  const [queued, setQueued] = useState<{ text: string; reason: QueueReason } | null>(null);
+  const [confirm, setConfirm] = useState<{ quantity: number; warnings: string[] } | null>(null);
   const requestIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -76,26 +78,54 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
     setError(null);
     setSuccess(null);
     setQueued(null);
+    setConfirm(null);
     requestIdRef.current = null;
   }
 
-  async function submit() {
+  function fail(message: string): null {
+    setError(message);
+    return null;
+  }
+
+  // Formu kontrol eder; geçerliyse miktarı döndürür
+  function validate(): number | null {
+    if (!product) return fail("Önce bir ürün seçin.");
+    if (fromId === "") return fail("Kaynak rafı seçin.");
+    if (toId === "") return fail("Hedef rafı seçin.");
+    if (fromId === toId) return fail("Kaynak ve hedef raf aynı olamaz.");
+    const quantity = parseQuantity(qtyText);
+    if (quantity === null || quantity <= 0) return fail("Geçerli bir miktar girin (sıfırdan büyük bir sayı).");
+    if ((product.unit === "adet" || product.unit === "koli") && !Number.isInteger(quantity)) {
+      return fail(`Bu ürünün birimi "${product.unit}". Miktar tam sayı olmalı.`);
+    }
+    return quantity;
+  }
+
+  function warningsFor(quantity: number): string[] {
+    if (!product || fromId === "") return [];
+    const current = qtyAt(fromId);
+    const list: string[] = [];
+    if (quantity > current) {
+      list.push(
+        `Kaynak raftaki mevcut miktar (${formatQty(current, product.unit)}) gönderilecek miktardan az. İşlem büyük ihtimalle reddedilecek. Raf doğru mu?`
+      );
+    } else if (current > 0 && quantity > current / 2) {
+      list.push(`Kaynak raftaki stoğun yarısından fazlası gönderiliyor (mevcut: ${formatQty(current, product.unit)}).`);
+    }
+    const from = myLocations.find((l) => l.id === fromId);
+    const to = allLocations.find((l) => l.id === toId);
+    if (from && to && from.warehouse_id === to.warehouse_id) {
+      list.push("Kaynak ve hedef aynı depoda (raflar arası taşıma). Başka bir depoya göndermek istiyorsanız hedefi kontrol edin.");
+    }
+    return list;
+  }
+
+  async function submit(quantity: number) {
     setError(null);
     setSuccess(null);
     setQueued(null);
-
-    if (!product) return setError("Önce bir ürün seçin.");
-    if (fromId === "") return setError("Kaynak rafı seçin.");
-    if (toId === "") return setError("Hedef rafı seçin.");
-    if (fromId === toId) return setError("Kaynak ve hedef raf aynı olamaz.");
-
-    const quantity = parseQuantity(qtyText);
-    if (quantity === null || quantity <= 0) {
-      return setError("Geçerli bir miktar girin (sıfırdan büyük bir sayı).");
-    }
-    if ((product.unit === "adet" || product.unit === "koli") && !Number.isInteger(quantity)) {
-      return setError(`Bu ürünün birimi "${product.unit}". Miktar tam sayı olmalı.`);
-    }
+    setConfirm(null);
+    if (!product || fromId === "" || toId === "") return;
 
     if (!requestIdRef.current) requestIdRef.current = newRequestId();
 
@@ -123,7 +153,7 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
       );
 
       if (result.queued) {
-        setQueued(text);
+        setQueued({ text, reason: result.reason });
         requestIdRef.current = null;
         setQtyText("");
         setNote("");
@@ -152,8 +182,21 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!submitting) submit();
+    if (submitting) return;
+    setError(null);
+    setSuccess(null);
+    setQueued(null);
+    const quantity = validate();
+    if (quantity !== null) setConfirm({ quantity, warnings: warningsFor(quantity) });
   }
+
+  function retry() {
+    const quantity = validate();
+    if (quantity !== null) submit(quantity);
+  }
+
+  const confirmFrom = myLocations.find((l) => l.id === fromId);
+  const confirmTo = allLocations.find((l) => l.id === toId);
 
   const targetOptions = allLocations.filter((l) => l.id !== fromId);
 
@@ -175,6 +218,7 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
           onChange={(e) => {
             const v = e.target.value ? Number(e.target.value) : "";
             setFromId(v);
+            setConfirm(null);
             if (v !== "" && v === toId) setToId("");
           }}
           disabled={myLocations.length === 0}
@@ -194,7 +238,10 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
         <h2 className="font-semibold text-gray-900">3. Nereye (hedef raf)</h2>
         <select
           value={toId}
-          onChange={(e) => setToId(e.target.value ? Number(e.target.value) : "")}
+          onChange={(e) => {
+            setToId(e.target.value ? Number(e.target.value) : "");
+            setConfirm(null);
+          }}
           disabled={allLocations.length === 0}
           className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-base"
         >
@@ -214,7 +261,10 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
             type="text"
             inputMode="decimal"
             value={qtyText}
-            onChange={(e) => setQtyText(e.target.value)}
+            onChange={(e) => {
+              setQtyText(e.target.value);
+              setConfirm(null);
+            }}
             placeholder="0"
             className="w-full rounded-lg border border-gray-300 px-4 py-3 text-lg"
           />
@@ -237,7 +287,7 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
           <p>{error}</p>
           <button
             type="button"
-            onClick={() => submit()}
+            onClick={() => retry()}
             disabled={submitting}
             className="rounded-lg border border-red-400 bg-white px-4 py-2 text-sm font-medium disabled:opacity-60"
           >
@@ -248,9 +298,16 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
 
       {queued && (
         <div role="status" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
-          <p className="font-semibold">Çevrimdışı: transfer sıraya alındı ⏳</p>
-          <p>{queued}</p>
-          <p className="text-sm">İnternet gelince otomatik gönderilecek ve &quot;Yolda&quot; durumuna geçecek.</p>
+          <p className="font-semibold">
+            {queued.reason === "timeout"
+              ? "Sunucu geç yanıt verdi: transfer sıraya alındı ⏳"
+              : "Çevrimdışı: transfer sıraya alındı ⏳"}
+          </p>
+          <p>{queued.text}</p>
+          <p className="text-sm">
+            {queued.reason === "timeout" ? "Otomatik olarak tekrar denenecek" : "İnternet gelince otomatik gönderilecek"} ve
+            &quot;Yolda&quot; durumuna geçecek. Aynı transfer iki kez oluşmaz.
+          </p>
         </div>
       )}
 
@@ -265,8 +322,61 @@ export default function TransferSend({ profile, onSent }: { profile: Profile; on
         </div>
       )}
 
+      {confirm && product && (
+        <div className="space-y-3 rounded-xl border-2 border-gray-900 bg-white p-4">
+          <p className="font-semibold text-gray-900">Lütfen kontrol edin</p>
+          <dl className="space-y-1 text-sm">
+            <div className="flex justify-between gap-2">
+              <dt className="text-gray-500">İşlem</dt>
+              <dd className="font-semibold">TRANSFER</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-gray-500">Ürün</dt>
+              <dd className="text-right">
+                {product.code} · {product.name}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-gray-500">Nereden</dt>
+              <dd className="text-right">{confirmFrom ? label(confirmFrom) : ""}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-gray-500">Nereye</dt>
+              <dd className="text-right">{confirmTo ? label(confirmTo) : ""}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-gray-500">Miktar</dt>
+              <dd className="text-lg font-bold">{formatQty(confirm.quantity, product.unit)}</dd>
+            </div>
+          </dl>
+          {confirm.warnings.map((w) => (
+            <p key={w} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              ⚠️ {w}
+            </p>
+          ))}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => submit(confirm.quantity)}
+              disabled={submitting}
+              className="flex-1 rounded-xl bg-gray-900 py-3 font-semibold text-white disabled:opacity-50"
+            >
+              Evet, gönder
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirm(null)}
+              className="flex-1 rounded-xl border border-gray-300 py-3 font-medium"
+            >
+              Vazgeç
+            </button>
+          </div>
+        </div>
+      )}
+
       <button
         type="submit"
+        hidden={confirm !== null}
         disabled={submitting || !product || fromId === "" || toId === ""}
         className="w-full rounded-xl bg-gray-900 py-4 text-lg font-semibold text-white disabled:opacity-50"
       >

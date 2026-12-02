@@ -87,6 +87,14 @@ export default function OfflineBar({ profile }: { profile: Profile }) {
     };
   }, [refresh, sync, profile]);
 
+  // İnternet varken sırada işlem kaldıysa (örn. sunucu geç yanıt verdi) 20 saniyede bir tekrar dene
+  const pendingTotal = queue.filter((q) => q.status === "bekliyor").length;
+  useEffect(() => {
+    if (!online || pendingTotal === 0) return;
+    const timer = setInterval(() => sync(), 20000);
+    return () => clearInterval(timer);
+  }, [online, pendingTotal, sync]);
+
   const pending = queue.filter((q) => q.status === "bekliyor");
   const rejected = queue.filter((q) => q.status === "reddedildi");
 
